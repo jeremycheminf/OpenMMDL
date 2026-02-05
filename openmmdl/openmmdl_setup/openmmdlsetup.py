@@ -1962,11 +1962,11 @@ def main():
     def open_browser():
         # Give the server a moment to start before opening the browser.
         time.sleep(1)
-        url = "http://127.0.0.1:5000"
+        url = "http://0.0.0.0:5000"
         webbrowser.open(url)
 
     threading.Thread(target=open_browser).start()
-    app.run(debug=False)
+    app.run(host='0.0.0.0',debug=False)
 
 
 if __name__ == "__main__":
