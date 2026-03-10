@@ -10,6 +10,7 @@ from pdbfixer.pdbfixer import (
 )
 from flask import (
     Flask,
+    jsonify,
     request,
     session,
     render_template,
@@ -18,7 +19,9 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 import datetime
+import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -44,6 +47,14 @@ app.jinja_env.globals["mm"] = mm
 uploadedFiles = {}
 fixer = None
 scriptOutput = None
+
+# State for in-Docker simulation runs
+_sim_state = {
+    "running": False,
+    "log": [],
+    "output_dir": None,
+    "error": None,
+}
 simulationProcess = None
 
 
@@ -929,6 +940,95 @@ def downloadPackage():
     return send_file(temp, "application/zip", True, "openmmdl_simulation.zip", max_age=0)
 
 
+@app.route("/runSimulation", methods=["POST"])
+def runSimulation():
+    """Stage uploaded files and launch the simulation inside the container."""
+    try:
+        if _sim_state["running"]:
+            return jsonify({"error": "A simulation is already running."}), 409
+
+        staging_dir = "/tmp/openmmdl_staging"
+        output_dir = "/data/output"
+        os.makedirs(staging_dir, exist_ok=True)
+
+        # Write the generated simulation script
+        script_path = os.path.join(staging_dir, "OpenMMDL_Simulation.py")
+        with open(script_path, "w") as f:
+            f.write(createScript())
+
+        # Write all uploaded files and identify topology / ligand / coordinate
+        _topology_keys = {"file", "prmtopFile"}
+        _ligand_keys = {"sdfFile", "nmLigFile", "spLigFile"}
+        _coordinate_keys = {"inpcrdFile"}
+        topology_path = None
+        ligand_path = None
+        coordinate_path = None
+
+        for key in uploadedFiles:
+            for file_obj, name in uploadedFiles[key]:
+                if not name:
+                    continue
+                file_obj.seek(0)
+                dest = os.path.join(staging_dir, name)
+                with open(dest, "wb") as f:
+                    f.write(file_obj.read())
+                if key in _topology_keys and topology_path is None:
+                    topology_path = dest
+                elif key in _ligand_keys and ligand_path is None:
+                    ligand_path = dest
+                elif key in _coordinate_keys:
+                    coordinate_path = dest
+
+        if topology_path is None:
+            return jsonify({"error": "No topology file found. Please complete the setup steps first."}), 400
+
+        cmd = ["openmmdl", "simulation", "-f", output_dir, "-s", script_path, "-t", topology_path]
+        if ligand_path:
+            cmd.extend(["-l", ligand_path])
+        if coordinate_path:
+            cmd.extend(["-c", coordinate_path])
+
+        _sim_state["running"] = True
+        _sim_state["log"] = [" ".join(cmd) + "\n"]
+        _sim_state["output_dir"] = output_dir
+        _sim_state["error"] = None
+
+        def _run():
+            try:
+                with subprocess.Popen(
+                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+                ) as proc:
+                    for line in proc.stdout:
+                        _sim_state["log"].append(line)
+                        # Keep only the last 1000 lines to avoid unbounded memory growth
+                        if len(_sim_state["log"]) > 1000:
+                            _sim_state["log"] = _sim_state["log"][-500:]
+            except Exception as exc:
+                _sim_state["error"] = str(exc)
+            finally:
+                _sim_state["running"] = False
+
+        threading.Thread(target=_run, daemon=True).start()
+        return jsonify({"status": "started", "output_dir": output_dir})
+
+    except Exception as exc:
+        import traceback
+        return jsonify({"error": traceback.format_exc()}), 500
+
+
+@app.route("/simulationStatus")
+def simulationStatus():
+    """Return current simulation status and the last 100 log lines."""
+    return jsonify(
+        {
+            "running": _sim_state["running"],
+            "log": "".join(_sim_state["log"][-100:]),
+            "output_dir": _sim_state["output_dir"],
+            "error": _sim_state["error"],
+        }
+    )
+
+
 def configureDefaultOptions():
     """Select default options based on the file format and force field."""
     implicitWater = False
@@ -1044,14 +1144,14 @@ os.chdir(outputDir)"""
         "from openmmdl.openmmdl_simulation.scripts.cleaning_procedures import cleanup, create_directory_if_not_exists, copy_file, organize_files, post_md_file_movement \n"
     )
 
-    script.append("import simtk.openmm.app as app")
+    script.append("import openmm.app as app")
     script.append(
-        "from simtk.openmm.app import PDBFile, Modeller, PDBReporter, StateDataReporter, DCDReporter, CheckpointReporter, AmberPrmtopFile, AmberInpcrdFile"
+        "from openmm.app import PDBFile, Modeller, PDBReporter, StateDataReporter, DCDReporter, CheckpointReporter, AmberPrmtopFile, AmberInpcrdFile"
     )
-    script.append("from simtk.openmm import unit, Platform, MonteCarloBarostat, LangevinMiddleIntegrator")
-    script.append("from openmm.openmm import XmlSerializer")
-    script.append("from simtk.openmm import Vec3")
-    script.append("import simtk.openmm as mm")
+    script.append("from openmm import unit, Platform, MonteCarloBarostat, LangevinMiddleIntegrator")
+    script.append("from openmm import XmlSerializer")
+    script.append("from openmm import Vec3")
+    script.append("import openmm as mm")
     script.append("import pdbfixer")
     script.append("import sys")
     script.append("import os")
@@ -1063,13 +1163,13 @@ os.chdir(outputDir)"""
     script.append("\n# Input Files")
     fileType = session["fileType"]
     if fileType == "pdb":
-        script.append("""############# Ligand and Protein Data ###################""")
+        script.append("""############# Ligand and Molecule Data ###################""")
         script.append(
-            """########   Add the Ligand SDF File and Protein PDB File in the Folder with the Script  ######### \n"""
+            """########   Add the Ligand SDF File and Molecule PDB File in the Folder with the Script  ######### \n"""
         )
         pdbType = session["pdbType"]
         if pdbType == "pdb":
-            script.append('protein = "%s"' % uploadedFiles["file"][0][1])
+            script.append('molecule = "%s"' % uploadedFiles["file"][0][1])
             if session["sdfFile"] != "":
                 script.append("ligand = '%s'" % session["sdfFile"])
                 script.append('ligand_name = "UNK"')
@@ -1309,7 +1409,7 @@ os.chdir(outputDir)"""
 print("Preparing MD Simulation with ligand")
 ligand_prepared = prepare_ligand(ligand,minimize_molecule=minimization)
 omm_ligand = rdkit_to_openmm(ligand_prepared, ligand_name)
-protein_pdb = pdbfixer.PDBFixer(str(protein))
+molecule_pdb = pdbfixer.PDBFixer(str(molecule))
 forcefield_selected = ff_selection(ff)
 water_selected = water_forcefield_selection(water=water,forcefield_selection=ff_selection(ff))
 model_water = water_model_selection(water=water,forcefield_selection=ff_selection(ff))
@@ -1317,13 +1417,13 @@ print("Forcefield and Water Model Selected")
 if add_membrane:
     transitional_forcefield = generate_transitional_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=ligand_prepared)
 forcefield = generate_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=ligand_prepared)
-complex_topology, complex_positions = merge_protein_and_ligand(protein_pdb, omm_ligand)
+complex_topology, complex_positions = merge_protein_and_ligand(molecule_pdb, omm_ligand)
 print("Complex topology has", complex_topology.getNumAtoms(), "atoms.")     """
             )
         elif session["sdfFile"] == "":
             script.append(
                 """
-protein_pdb = PDBFile(protein)     
+molecule_pdb = PDBFile(molecule)
 forcefield_selected = ff_selection(ff)
 water_selected = water_forcefield_selection(water=water,forcefield_selection=ff_selection(ff))
 model_water = water_model_selection(water=water,forcefield_selection=ff_selection(ff))
@@ -1338,18 +1438,18 @@ if add_membrane:
         if session["sdfFile"] == "":
             script.append(
                 """
-forcefield = generate_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=None)        
-modeller = app.Modeller(protein_pdb.topology, protein_pdb.positions)
+forcefield = generate_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=None)
+modeller = app.Modeller(molecule_pdb.topology, molecule_pdb.positions)
 if add_membrane:
-    membrane_builder(ff, model_water, forcefield, transitional_forcefield, protein_pdb, modeller, membrane_lipid_type, membrane_padding, membrane_positive_ion, membrane_negative_ion, membrane_ionicstrength, protein)
+    membrane_builder(ff, model_water, forcefield, transitional_forcefield, molecule_pdb, modeller, membrane_lipid_type, membrane_padding, membrane_positive_ion, membrane_negative_ion, membrane_ionicstrength, molecule)
 elif not add_membrane:
     if Water_Box == "Buffer":
-        water_padding_solvent_builder(model_water, forcefield, water_padding_distance, protein_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, protein)
+        water_padding_solvent_builder(model_water, forcefield, water_padding_distance, molecule_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, molecule)
     elif Water_Box == "Absolute":
-        water_absolute_solvent_builder(model_water, forcefield, water_box_x, water_box_y, water_box_z, protein_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, protein)
+        water_absolute_solvent_builder(model_water, forcefield, water_box_x, water_box_y, water_box_z, molecule_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, molecule)
 if add_membrane:
     if model_water == 'tip4pew' or model_water == 'tip5p':
-        water_conversion(model_water, modeller, protein)
+        water_conversion(model_water, modeller, molecule)
 topology = modeller.topology
 positions = modeller.positions """
             )
@@ -1358,15 +1458,15 @@ positions = modeller.positions """
                 """
 modeller = app.Modeller(complex_topology, complex_positions)
 if add_membrane:
-    membrane_builder(ff, model_water, forcefield, transitional_forcefield, protein_pdb, modeller, membrane_lipid_type, membrane_padding, membrane_positive_ion, membrane_negative_ion, membrane_ionicstrength, protein)
+    membrane_builder(ff, model_water, forcefield, transitional_forcefield, molecule_pdb, modeller, membrane_lipid_type, membrane_padding, membrane_positive_ion, membrane_negative_ion, membrane_ionicstrength, molecule)
 elif not add_membrane:
     if Water_Box == "Buffer":
-        water_padding_solvent_builder(model_water, forcefield, water_padding_distance, protein_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, protein)
+        water_padding_solvent_builder(model_water, forcefield, water_padding_distance, molecule_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, molecule)
     elif Water_Box == "Absolute":
-        water_absolute_solvent_builder(model_water, forcefield, water_box_x, water_box_y, water_box_z, protein_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, protein)  
+        water_absolute_solvent_builder(model_water, forcefield, water_box_x, water_box_y, water_box_z, molecule_pdb, modeller, water_positive_ion, water_negative_ion, water_ionicstrength, molecule)
 if add_membrane:
     if model_water == 'tip4pew' or model_water == 'tip5p':
-        water_conversion(model_water, modeller, protein)
+        water_conversion(model_water, modeller, molecule)
 topology = modeller.topology
 positions = modeller.positions  """
             )
@@ -1439,7 +1539,7 @@ positions = modeller.positions  """
     if fileType == "pdb":
         script.append(
             """
-with open(f'Energyminimization_{protein}', 'w') as outfile:
+with open(f'Energyminimization_{molecule}', 'w') as outfile:
     PDBFile.writeFile(modeller.topology, modeller.positions, outfile)
     """
         )
@@ -1456,7 +1556,7 @@ with open(f'Energyminimization_{prmtop_file[:-7]}.pdb', 'w') as outfile:
     if fileType == "pdb":
         script.append(
             """
-with open(f'Equilibration_{protein}', 'w') as outfile:
+with open(f'Equilibration_{molecule}', 'w') as outfile:
     PDBFile.writeFile(modeller.topology, modeller.positions, outfile)
     """
         )
@@ -1476,12 +1576,12 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
     script.append("print('Simulating...')")
     if session["restart_checkpoint"] == "yes":
         if fileType == "pdb":
-            script.append("simulation.reporters.append(PDBReporter(f'restart_output_{protein}', pdbInterval))")
+            script.append("simulation.reporters.append(PDBReporter(f'restart_output_{molecule}', pdbInterval))")
         elif fileType == "amber":
             script.append("simulation.reporters.append(PDBReporter(f'restart_output_{prmtop_file}', pdbInterval))")
     else:
         if fileType == "pdb":
-            script.append("simulation.reporters.append(PDBReporter(f'output_{protein}', pdbInterval))")
+            script.append("simulation.reporters.append(PDBReporter(f'output_{molecule}', pdbInterval))")
         elif fileType == "amber":
             script.append("simulation.reporters.append(PDBReporter(f'output_{prmtop_file[:-7]}.pdb', pdbInterval))")
     if session["writeDCD"]:
@@ -1522,7 +1622,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
     if session["md_postprocessing"] == "True":
         # mdtraj_conversion() and MDanalysis_conversion()
         if fileType == "pdb":
-            script.append("mdtraj_conversion(f'Equilibration_{protein}', '%s')" % session["mdtraj_output"])
+            script.append("mdtraj_conversion(f'Equilibration_{molecule}', '%s')" % session["mdtraj_output"])
             if session["sdfFile"]:
                 if session["mdtraj_output"] != "mdtraj_gro_xtc":
                     script.append(
@@ -1601,16 +1701,16 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
         # cleanup()
         if session["mdtraj_removal"] == "True":
             if fileType == "pdb":
-                script.append("cleanup(f'{protein}')")
+                script.append("cleanup(f'{molecule}')")
             elif fileType == "amber":
                 script.append("cleanup(f'{prmtop_file}')")
 
     # post_md_file_movement()
     if fileType == "pdb":
         if session["sdfFile"]:
-            script.append("post_md_file_movement(protein,ligands=[ligand])")
+            script.append("post_md_file_movement(molecule,ligands=[ligand])")
         elif session["sdfFile"] == "":
-            script.append("post_md_file_movement(protein)")
+            script.append("post_md_file_movement(molecule)")
     elif fileType == "amber":
         if (
             session["has_files"] == "yes"

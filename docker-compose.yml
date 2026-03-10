@@ -3,7 +3,7 @@ version: '3.8'
 services:
   openmmdl:
     build: .
-    image: openmmdl_image
+    image: openmmdl_env:latest
     container_name: openmmdl_container
     ports:
       - "5000:5000"
@@ -11,14 +11,13 @@ services:
     volumes:
       - .:/app
       - .:/data
-    # If you have an NVIDIA GPU, uncomment the lines below:
     deploy:
-       resources:
-         reservations:
-           devices:
-             - driver: nvidia
-               count: 1
-               capabilities: [gpu]
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
     stdin_open: true # allows interactive bash (docker attach)
     tty: true        # allows interactive bash
-    command: /bin/bash
+    command: python -m openmmdl setup

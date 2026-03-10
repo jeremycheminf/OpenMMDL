@@ -25,7 +25,7 @@ Select the pdb input file and options for how to model it.
     </div>
     <div class="form-group">
     <label for="forcefield" class="control-label col-md-2">Force Field</label>
-    <div class="col-md-10"><select name="forcefield" id="forcefield" class="form-control" title="CHARMM force field does not support ligands. Select Amber force fields for ligand-protein MD simulations" onchange="optionChanged()">
+    <div class="col-md-10"><select name="forcefield" id="forcefield" class="form-control" title="AMBER14 and AMBER19 support proteins, RNA, DNA, and small molecule ligands. CHARMM36 supports proteins and nucleic acids but not small molecule ligands." onchange="optionChanged()">
         <option value="AMBER19" selected>AMBER19</option> 
         <option value="AMBER14">AMBER14</option>
         <option value="AMBER99SB">AMBER99SB</option>

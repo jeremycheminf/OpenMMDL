@@ -340,8 +340,26 @@
             <button type="button" class="btn btn-default" onclick="window.open('{{ url_for('downloadPackage')}}')"
                 title="Save an archive containing both the script and the input files.  To run the simulation, expand the archive and execute the script.">Save All Files</button>
             {% endif %}
+
+            <button type="button" class="btn btn-success" id="runInDockerBtn" onclick="runInDocker()"
+                title="Run the simulation directly inside this Docker container. Output will be written to /data/output (mounted to your host directory).">
+                &#9654; Run in Docker
+            </button>
         </div>
         <pre id="scriptContainer"><code id="script" class="python" style="overflow:scroll; white-space:pre"></code></pre>
+
+        <div id="dockerSimPanel" style="display:none; margin-top:16px;">
+            <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px;">
+                <strong id="dockerSimStatus">Starting…</strong>
+                <span id="dockerSimSpinner" style="display:none;">
+                    <img src="{{ url_for('static', filename='img/spinner.gif') }}" style="height:20px;" alt="running"/>
+                </span>
+                <span id="dockerOutputPath" style="color:#888; font-size:0.9em;"></span>
+            </div>
+            <pre id="dockerSimLog"
+                 style="background:#1e1e1e; color:#d4d4d4; font-size:0.8em; padding:10px;
+                        height:250px; overflow-y:scroll; white-space:pre-wrap; border-radius:4px;"></pre>
+        </div>
     </div>
     </div>
 
@@ -449,5 +467,78 @@ function updateScriptSize() {
 window.addEventListener("resize", updateScriptSize);
 updateScriptSize();
 optionChanged();
+
+// ── Run-in-Docker ──────────────────────────────────────────────────────────
+
+var _dockerPollTimer = null;
+
+function runInDocker() {
+    var btn = document.getElementById("runInDockerBtn");
+    btn.disabled = true;
+
+    document.getElementById("dockerSimPanel").style.display = "block";
+    document.getElementById("dockerSimStatus").textContent = "Starting simulation…";
+    document.getElementById("dockerSimSpinner").style.display = "inline";
+    document.getElementById("dockerSimLog").textContent = "";
+    document.getElementById("dockerOutputPath").textContent = "";
+
+    fetch("{{ url_for('runSimulation') }}", {method: "POST"})
+        .then(function(r) {
+            return r.text().then(function(text) {
+                try { return {ok: r.ok, data: JSON.parse(text)}; }
+                catch(e) { return {ok: false, data: {error: text}}; }
+            });
+        })
+        .then(function(result) {
+            var data = result.data;
+            if (!result.ok || data.error) {
+                var msg = data.error || "Unknown error";
+                document.getElementById("dockerSimStatus").textContent = "Error";
+                document.getElementById("dockerSimLog").textContent = msg;
+                document.getElementById("dockerSimSpinner").style.display = "none";
+                btn.disabled = false;
+                return;
+            }
+            document.getElementById("dockerOutputPath").textContent =
+                "Output: " + data.output_dir;
+            _dockerPollTimer = setInterval(_pollDockerStatus, 3000);
+        })
+        .catch(function(err) {
+            document.getElementById("dockerSimStatus").textContent = "Request failed: " + err;
+            document.getElementById("dockerSimSpinner").style.display = "none";
+            btn.disabled = false;
+        });
+}
+
+function _pollDockerStatus() {
+    fetch("{{ url_for('simulationStatus') }}")
+        .then(function(r) { return r.json(); })
+        .then(function(data) {
+            var logEl = document.getElementById("dockerSimLog");
+            if (data.log) {
+                logEl.textContent = data.log;
+                logEl.scrollTop = logEl.scrollHeight;
+            }
+            if (data.error) {
+                document.getElementById("dockerSimStatus").textContent = "Error: " + data.error;
+                _stopPoll();
+            } else if (!data.running) {
+                document.getElementById("dockerSimStatus").textContent =
+                    "Simulation complete. Output at: " + data.output_dir;
+                document.getElementById("dockerSimSpinner").style.display = "none";
+                _stopPoll();
+            } else {
+                document.getElementById("dockerSimStatus").textContent = "Running…";
+            }
+        });
+}
+
+function _stopPoll() {
+    if (_dockerPollTimer) {
+        clearInterval(_dockerPollTimer);
+        _dockerPollTimer = null;
+    }
+    document.getElementById("runInDockerBtn").disabled = false;
+}
 </script>
 {% endblock %}
