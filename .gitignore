@@ -8,3 +8,4 @@ build/
 # ignore all __pycache__ folders
 __pycache__/
 output/*
+.claude/*
