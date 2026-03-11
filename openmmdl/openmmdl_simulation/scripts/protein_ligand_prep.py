@@ -37,6 +37,13 @@ def prepare_ligand(ligand_file, sanitization=False, minimize_molecule=True):
             rdkit_mol = Chem.rdmolfiles.MolFromMol2File(ligand_file, sanitize=True)
         else:
             rdkit_mol = Chem.rdmolfiles.MolFromMol2File(ligand_file, sanitize=False)
+    # If the molecule has disconnected fragments (e.g. counter-ions, crystal waters),
+    # keep only the largest fragment to avoid bad OpenFF parametrization.
+    frags = Chem.rdmolops.GetMolFrags(rdkit_mol, asMols=True, sanitizeFrags=False)
+    if len(frags) > 1:
+        rdkit_mol = max(frags, key=lambda m: m.GetNumAtoms())
+        print(f"Ligand has {len(frags)} disconnected fragments; keeping largest ({rdkit_mol.GetNumAtoms()} atoms)")
+
     # Adding of hydrogens and assigning chiral tags from the structure.
     print("Adding hydrogens")
     rdkitmolh = Chem.AddHs(rdkit_mol, addCoords=True)

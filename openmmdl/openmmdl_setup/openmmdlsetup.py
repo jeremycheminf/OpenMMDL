@@ -1158,6 +1158,89 @@ os.chdir(outputDir)"""
     script.append("import shutil")
     if session["openmmdl_analysis"] == "Yes":
         script.append("import subprocess")
+    script.append("""
+def _fix_nucleic_topology(modeller, forcefield):
+    \"\"\"Fix common RNA/DNA topology issues before forcefield parameterisation:
+    1. Remove 5'-terminal P/OP1/OP2 atoms that have no preceding chain residue.
+    2. Convert pseudouridine (PSU) and other C-glycosidic modified bases to their
+       standard equivalents by swapping the C-C glycosidic bond to C-N.
+    \"\"\"
+    _nuc = {'A','U','G','C','DA','DC','DG','DT'}
+    # Map of modified base -> standard base, all with C-glycosidic bond needing swap
+    _mod_map = {'PSU':'U', 'H2U':'U', '5MU':'U', 'OMU':'U',
+                '5MC':'C', 'OMC':'C', 'M2G':'G', 'OMG':'G', '7MG':'G',
+                '1MA':'A', '6MA':'A'}
+    _glyco_n = {'A':'N9','G':'N9','C':'N1','U':'N1',
+                'DA':'N9','DG':'N9','DC':'N1','DT':'N1'}
+
+    # Fix 1: remove 5'-terminal phosphate group from chain-starting nucleotides
+    _to_del = []
+    for _chain in modeller.topology.chains():
+        _ch_res = list(_chain.residues())
+        if _ch_res and _ch_res[0].name in _nuc:
+            _to_del += [_a for _a in _ch_res[0].atoms() if _a.name in {'P','OP1','OP2'}]
+    if _to_del:
+        print(f"Removing {len(_to_del)} orphaned 5'-terminal phosphate atoms")
+        modeller.delete(_to_del)
+
+    # Fix 2: rebuild topology converting C-glycosidic modified bases to standard
+    _mod_residues = [_r for _r in modeller.topology.residues() if _r.name in _mod_map]
+    if _mod_residues:
+        print(f"Converting {len(_mod_residues)} modified nucleotide(s): " +
+              ", ".join(f"{_r.name}({_r.index})" for _r in _mod_residues))
+        _new_top = app.Topology()
+        _o2n = {}
+        for _chain in modeller.topology.chains():
+            _nc = _new_top.addChain(_chain.id)
+            for _res in _chain.residues():
+                _std = _mod_map.get(_res.name, _res.name)
+                _nr = _new_top.addResidue(_std, _nc, _res.id)
+                for _atom in _res.atoms():
+                    _o2n[_atom.index] = _new_top.addAtom(_atom.name, _atom.element, _nr)
+        for _bond in modeller.topology.bonds():
+            _a1, _a2 = _bond.atom1, _bond.atom2
+            if _a1.residue.name in _mod_map or _a2.residue.name in _mod_map:
+                _res = _a1.residue if _a1.residue.name in _mod_map else _a2.residue
+                _std = _mod_map[_res.name]
+                _n_atom = _glyco_n.get(_std, 'N1')
+                if {_a1.name, _a2.name} == {"C1'", 'C5'} or {_a1.name, _a2.name} == {"C1'", 'C8'}:
+                    _c1p = next(_a for _a in _res.atoms() if _a.name == "C1'")
+                    _n   = next(_a for _a in _res.atoms() if _a.name == _n_atom)
+                    _new_top.addBond(_o2n[_c1p.index], _o2n[_n.index])
+                    continue
+            _new_top.addBond(_o2n[_a1.index], _o2n[_a2.index])
+        modeller = app.Modeller(_new_top, modeller.positions)
+
+    # Fix 3: strip and re-add H using forcefield templates
+    modeller.delete([_a for _a in modeller.topology.atoms()
+                     if _a.element is not None and _a.element.symbol == 'H'])
+    modeller.addHydrogens(forcefield, pH=7.0)
+    return modeller
+
+def _restore_rna_backbone_bonds(topology):
+    \"\"\"Re-add inter-residue O3'→P phosphodiester bonds lost during MDTraj topology round-trip.\"\"\"
+    _nuc_all = {'A','U','G','C','DA','DC','DG','DT',
+                'A5','U5','G5','C5','A3','U3','G3','C3',
+                'DA5','DC5','DG5','DT5','DA3','DC3','DG3','DT3'}
+    _existing = {(min(_b.atom1.index,_b.atom2.index), max(_b.atom1.index,_b.atom2.index))
+                 for _b in topology.bonds()}
+    _added = 0
+    for _chain in topology.chains():
+        _res = list(_chain.residues())
+        for _i in range(len(_res)-1):
+            _r1, _r2 = _res[_i], _res[_i+1]
+            if _r1.name in _nuc_all and _r2.name in _nuc_all:
+                _o3p = next((_a for _a in _r1.atoms() if _a.name == "O3'"), None)
+                _p   = next((_a for _a in _r2.atoms() if _a.name == 'P'), None)
+                if _o3p and _p:
+                    _key = (min(_o3p.index,_p.index), max(_o3p.index,_p.index))
+                    if _key not in _existing:
+                        topology.addBond(_o3p, _p)
+                        _existing.add(_key)
+                        _added += 1
+    if _added:
+        print(f"Restored {_added} inter-residue RNA/DNA backbone bond(s)")
+""")
 
     # Input files
     script.append("\n# Input Files")
@@ -1417,7 +1500,10 @@ print("Forcefield and Water Model Selected")
 if add_membrane:
     transitional_forcefield = generate_transitional_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=ligand_prepared)
 forcefield = generate_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=ligand_prepared)
-complex_topology, complex_positions = merge_protein_and_ligand(molecule_pdb, omm_ligand)
+_pre_merge = app.Modeller(molecule_pdb.topology, molecule_pdb.positions)
+_pre_merge = _fix_nucleic_topology(_pre_merge, forcefield)
+complex_topology, complex_positions = merge_protein_and_ligand(_pre_merge, omm_ligand)
+_restore_rna_backbone_bonds(complex_topology)
 print("Complex topology has", complex_topology.getNumAtoms(), "atoms.")     """
             )
         elif session["sdfFile"] == "":
@@ -1440,6 +1526,7 @@ if add_membrane:
                 """
 forcefield = generate_forcefield(protein_ff=forcefield_selected, solvent_ff=water_selected, add_membrane=add_membrane, smallMoleculeForceField=smallMoleculeForceField, smallMoleculeForceFieldVersion=smallMoleculeForceFieldVersion, rdkit_mol=None)
 modeller = app.Modeller(molecule_pdb.topology, molecule_pdb.positions)
+modeller = _fix_nucleic_topology(modeller, forcefield)
 if add_membrane:
     membrane_builder(ff, model_water, forcefield, transitional_forcefield, molecule_pdb, modeller, membrane_lipid_type, membrane_padding, membrane_positive_ion, membrane_negative_ion, membrane_ionicstrength, molecule)
 elif not add_membrane:
