@@ -130,13 +130,26 @@ class Visualizer:
 def run_visualization():
     """
     Runs the visualization notebook in the current directory.
-    The visualization notebook is copied from the package directory to the current directory and automaticaly started.
+    The visualization notebook is copied from the package directory to the current directory and automatically started.
+
+    Usage: openmmdl visualization [--port PORT]
+
+    Options
+    -------
+    --port PORT : int, optional
+        Port for the Jupyter server (default: 8888).
     """
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="openmmdl visualization")
+    parser.add_argument("--port", type=int, default=8888, help="Port for the Jupyter server (default: 8888)")
+    args = parser.parse_args()
+
     package_dir = os.path.dirname(__file__)
     notebook_path = os.path.join(package_dir, "visualization.ipynb")
     current_dir = os.getcwd()
     shutil.copyfile(notebook_path, f"{current_dir}/visualization.ipynb")
     subprocess.run([
         "jupyter", "notebook", "visualization.ipynb",
-        "--no-browser", "--ip=0.0.0.0", "--port=8888",
+        "--no-browser", "--ip=0.0.0.0", f"--port={args.port}",
     ])
