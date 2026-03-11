@@ -17,11 +17,11 @@ def mdtraj_conversion(pdb_file, mdtraj_output):
     top = traj.topology
 
     # Build anchor_molecules for ALL protein molecules (chains are separate molecules)
-    protein_atoms = set(top.select("protein"))
+    macro_atoms = set(top.select("protein or nucleic"))
     anchor_molecules = []
     for mol in top.find_molecules():
         # mol is iterable of mdtraj Atom objects
-        if any(a.index in protein_atoms for a in mol):
+        if any(a.index in macro_atoms for a in mol):
             anchor_molecules.append(mol)
 
     def image_with_anchors():
@@ -37,8 +37,8 @@ def mdtraj_conversion(pdb_file, mdtraj_output):
         # Pre-image once so protein isn't split across PBC before COM calculation
         image_with_anchors()
 
-        # Center on protein COM (per frame)
-        prot_idx = top.select("protein")
+        # Center on macromolecule (protein or nucleic) COM (per frame)
+        prot_idx = top.select("protein or nucleic")
         if prot_idx.size > 0:
             prot = traj.atom_slice(prot_idx)
             com = md.compute_center_of_mass(prot)  # (n_frames, 3)
@@ -182,43 +182,46 @@ def MDanalysis_conversion(
 
     def _apply_pre_alignment_transforms(u):
         prot = _safe_select(u, "protein")
+        nuc = _safe_select(u, "nucleic")
         lig = _ligand_group(u)
         lip = _lipid_group(u)
 
-        # Anchor for centering: protein + ligand + lipids (if present)
-        anchor = prot if prot.n_atoms else u.atoms
-        if lig.n_atoms:
+        # Macromolecule = protein + nucleic acid (used as anchor for all PBC operations)
+        macro = (prot + nuc) if (prot.n_atoms and nuc.n_atoms) else (prot if prot.n_atoms else nuc)
+
+        # Anchor for centering: macromolecule + ligand + lipids (if present)
+        anchor = macro if macro.n_atoms else u.atoms
+        if lig.n_atoms and macro.n_atoms:
             anchor = anchor + lig
-        if lip.n_atoms:
+        if lip.n_atoms and macro.n_atoms:
             anchor = anchor + lip
 
-        protein = prot
-        non_protein = _safe_select(u, "not protein")
+        non_macro = _safe_select(u, "not (protein or nucleic)")
 
         transforms = []
 
-        # Make protein whole, keep chains together
-        if protein.n_atoms:
-            if _can_unwrap(protein):
-                transforms.append(trans.unwrap(protein))
-            transforms.append(reimage_segments_to_reference(protein))
+        # Make macromolecule whole, keep chains together
+        if macro.n_atoms:
+            if _can_unwrap(macro):
+                transforms.append(trans.unwrap(macro))
+            transforms.append(reimage_segments_to_reference(macro))
 
-        # Keep ligand in same protein image
-        if lig.n_atoms and protein.n_atoms:
+        # Keep ligand in same macromolecule image
+        if lig.n_atoms and macro.n_atoms:
             if _can_unwrap(lig):
                 transforms.append(trans.unwrap(lig))
-            transforms.append(reimage_to_reference(lig, protein))
+            transforms.append(reimage_to_reference(lig, macro))
 
-        # Keep lipids around protein image (optional)
-        if lip.n_atoms and protein.n_atoms:
-            transforms.append(reimage_residues_to_reference(lip, protein))
+        # Keep lipids around macromolecule image (optional)
+        if lip.n_atoms and macro.n_atoms:
+            transforms.append(reimage_residues_to_reference(lip, macro))
 
-        # Center then wrap: protein by segments; everything else by residues
+        # Center then wrap: macromolecule by segments; everything else by residues
         transforms.append(trans.center_in_box(anchor, center="mass", wrap=False))
 
-        if protein.n_atoms:
-            transforms.append(trans.wrap(protein, compound="segments"))
-        transforms.append(trans.wrap(non_protein, compound="residues"))
+        if macro.n_atoms:
+            transforms.append(trans.wrap(macro, compound="segments"))
+        transforms.append(trans.wrap(non_macro, compound="residues"))
 
         u.trajectory.add_transformations(*transforms)
 
@@ -233,26 +236,27 @@ def MDanalysis_conversion(
         u2 = mda.Universe(top_file, aligned_traj_file)
 
         prot2 = _safe_select(u2, "protein")
+        nuc2 = _safe_select(u2, "nucleic")
         lig2 = _ligand_group(u2)
         lip2 = _lipid_group(u2)
 
-        protein2 = prot2
-        non_protein2 = _safe_select(u2, "not protein")
+        macro2 = (prot2 + nuc2) if (prot2.n_atoms and nuc2.n_atoms) else (prot2 if prot2.n_atoms else nuc2)
+        non_macro2 = _safe_select(u2, "not (protein or nucleic)")
 
         transforms = []
 
-        if protein2.n_atoms:
-            transforms.append(reimage_segments_to_reference(protein2))
+        if macro2.n_atoms:
+            transforms.append(reimage_segments_to_reference(macro2))
 
-        if lig2.n_atoms and protein2.n_atoms:
-            transforms.append(reimage_to_reference(lig2, protein2))
+        if lig2.n_atoms and macro2.n_atoms:
+            transforms.append(reimage_to_reference(lig2, macro2))
 
-        if lip2.n_atoms and protein2.n_atoms:
-            transforms.append(reimage_residues_to_reference(lip2, protein2))
+        if lip2.n_atoms and macro2.n_atoms:
+            transforms.append(reimage_residues_to_reference(lip2, macro2))
 
-        if protein2.n_atoms:
-            transforms.append(trans.wrap(protein2, compound="segments"))
-        transforms.append(trans.wrap(non_protein2, compound="residues"))
+        if macro2.n_atoms:
+            transforms.append(trans.wrap(macro2, compound="segments"))
+        transforms.append(trans.wrap(non_macro2, compound="residues"))
 
         u2.trajectory.add_transformations(*transforms)
 
@@ -260,6 +264,15 @@ def MDanalysis_conversion(
         with mda.Writer(out_traj_file, write_ag.n_atoms) as w:
             for _ts in u2.trajectory:
                 w.write(write_ag)
+
+    def _align_sel(universe):
+        """Return a backbone alignment selection that works for protein, nucleic acid, or both."""
+        parts = []
+        if _safe_select(universe, "protein").n_atoms:
+            parts.append("(protein and name CA)")
+        if _safe_select(universe, "nucleic").n_atoms:
+            parts.append("(nucleic and name P)")
+        return " or ".join(parts) if parts else "all"
 
     # ---- Main logic ----
     u = mda.Universe(post_mdtraj_pdb_file, post_mdtraj_dcd_file)
@@ -288,7 +301,7 @@ def MDanalysis_conversion(
             align.AlignTraj(
                 mob,
                 ref,
-                select="protein and name CA",
+                select=_align_sel(ref),
                 weights="mass",
                 filename=tmp,
             ).run()
@@ -296,9 +309,9 @@ def MDanalysis_conversion(
             _rewrap_after_alignment("centered_top.pdb", tmp, "centered_traj.dcd", "all")
             os.remove(tmp)
 
-        # Protein+ligand
+        # Macromolecule+ligand
         if output_selection != "mda_all":
-            prot_lig_sel = "protein"
+            prot_lig_sel = "protein or nucleic"
             if ligand_name:
                 prot_lig_sel += f" or resname {ligand_name}"
             if special_ligname:
@@ -318,7 +331,7 @@ def MDanalysis_conversion(
             align.AlignTraj(
                 mob,
                 ref,
-                select="protein and name CA",
+                select=_align_sel(ref),
                 weights="mass",
                 filename=tmp,
             ).run()
@@ -344,7 +357,7 @@ def MDanalysis_conversion(
             align.AlignTraj(
                 mob,
                 ref,
-                select="protein and name CA",
+                select=_align_sel(ref),
                 weights="mass",
                 filename=tmp,
             ).run()
@@ -352,9 +365,9 @@ def MDanalysis_conversion(
             _rewrap_after_alignment("centered_top.gro", tmp, "centered_traj.xtc", "all")
             os.remove(tmp)
 
-        # Protein+ligand
+        # Macromolecule+ligand
         if output_selection != "mda_all":
-            prot_lig_sel = "protein"
+            prot_lig_sel = "protein or nucleic"
             if ligand_name:
                 prot_lig_sel += f" or resname {ligand_name}"
             if special_ligname:
@@ -374,7 +387,7 @@ def MDanalysis_conversion(
             align.AlignTraj(
                 mob,
                 ref,
-                select="protein and name CA",
+                select=_align_sel(ref),
                 weights="mass",
                 filename=tmp,
             ).run()

@@ -906,6 +906,7 @@ def setSimulationOptions():
     session["writeCheckpoint"] = "writeCheckpoint" in request.form
     session["dataFields"] = request.form.getlist("dataFields")
     session["hmr"] = "hmr" in request.form
+    session["onlyMinimize"] = "onlyMinimize" in request.form
     session["writeSimulationXml"] = "writeSimulationXml" in request.form
     session["writeFinalState"] = "writeFinalState" in request.form
     return createScript()
@@ -1080,6 +1081,7 @@ def configureDefaultOptions():
     session["writeCheckpoint"] = True
     session["checkpointFilename"] = "checkpoint.chk"
     session["checkpointInterval_ns"] = "0.02"
+    session["onlyMinimize"] = False
     session["writeSimulationXml"] = False
     session["systemXmlFilename"] = "system.xml"
     session["integratorXmlFilename"] = "integrator.xml"
@@ -1620,23 +1622,38 @@ positions = modeller.positions  """
 
     # Minimize and equilibrate
 
+    script.append("only_minimize = %s" % session["onlyMinimize"])
     script.append("\n# Minimize and Equilibrate\n")
     script.append("print('Performing energy minimization...')")
     script.append("simulation.minimizeEnergy()")
+    script.append(
+        """
+_min_state = simulation.context.getState(getPositions=True, getEnergy=True)
+_min_energy = _min_state.getPotentialEnergy()
+print(f"Final potential energy after minimization: {_min_energy}")
+"""
+    )
     if fileType == "pdb":
         script.append(
             """
 with open(f'Energyminimization_{molecule}', 'w') as outfile:
-    PDBFile.writeFile(modeller.topology, modeller.positions, outfile)
+    PDBFile.writeFile(topology, _min_state.getPositions(), outfile)
     """
         )
     elif fileType == "amber":
         script.append(
             """
 with open(f'Energyminimization_{prmtop_file[:-7]}.pdb', 'w') as outfile:
-    PDBFile.writeFile(prmtop.topology, inpcrd.positions, outfile)
+    PDBFile.writeFile(prmtop.topology, _min_state.getPositions(), outfile)
     """
         )
+    script.append(
+        """
+if only_minimize:
+    print("Minimization complete. Skipping equilibration and production run (only_minimize=True).")
+    sys.exit(0)
+"""
+    )
     script.append("print('Equilibrating...')")
     script.append("simulation.context.setVelocitiesToTemperature(temperature)")
     script.append("simulation.step(equilibrationSteps)")
@@ -1908,6 +1925,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+            script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
         # session[analysis_selection] == 'analysis_prot'
         elif session["analysis_selection"] == "analysis_prot_lig":
             script.append("os.chdir('Final_Output/Prot_Lig')")
@@ -1987,6 +2005,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+            script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
         # session[analysis_selection] == 'analysis_all_prot'
         elif session["analysis_selection"] == "analysis_all_prot_lig":
             if fileType == "pdb":
@@ -2006,6 +2025,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+                    script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
                         "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s --watereps %s' "
@@ -2035,6 +2055,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+                    script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
                         "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
@@ -2065,6 +2086,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+                    script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
                         "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
@@ -2094,6 +2116,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+                    script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
                         "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
@@ -2125,6 +2148,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+                    script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
                         "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
@@ -2141,6 +2165,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["wc_distance"],
                         )
                     )
+            script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
 
     return "\n".join(script)
 

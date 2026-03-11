@@ -109,6 +109,9 @@
                     </div>
                 </div>
                 <div class="form-group">
+                <label><input type="checkbox" name="onlyMinimize" id="onlyMinimize" oninput="optionChanged()" {{ 'checked' if session['onlyMinimize'] else '' }}> <strong>Minimization only</strong> — stop after energy minimization (skip equilibration and production run)</label>
+                </div>
+                <div class="form-group">
                 <label><input type="checkbox" name="writeCheckpoint" id="writeCheckpoint" oninput="optionChanged()" {{ 'checked' if session['writeCheckpoint'] else '' }}> Save checkpoints to a file</label>
                 </div>
                 <div id="checkpointFileOptions">
