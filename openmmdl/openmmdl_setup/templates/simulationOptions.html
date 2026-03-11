@@ -217,6 +217,12 @@
                         ('analysis_prot_lig', 'Only protein and ligand Topology/Trajectory', 'Analysis will be only performed on protein and ligand Topology/Trajectory'),
                         ('analysis_all_prot_lig', 'Both Topologies/Trajectories', 'Analysis will be performed for both topoloies/trajectoreis')]) }}
                     </div>
+                <div class="form-group" id="receptor_nucleic_container">
+                    <label for="receptor_nucleic">Nucleic Acid Receptor</label>
+                    {{ choice('receptor_nucleic', 'Treat nucleic acids (RNA/DNA) as the receptor for interaction analysis', [
+                        ('False', 'No (protein receptor)', 'Standard protein-ligand interaction analysis'),
+                        ('True', 'Yes (RNA/DNA receptor)', 'Treat nucleic acids as receptor for interaction analysis')]) }}
+                    </div>
                 <div class="form-group" id="binding_mode">
                     <label for="binding_mode">Binding Mode Treshold</label>
                     {{ textfield('binding_mode', 'Enter the interaction treshold for binding mode generation without %.') }}

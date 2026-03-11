@@ -1040,6 +1040,7 @@ def configureDefaultOptions():
     session["mda_selection"] = "mda_prot_lig_all"
     session["openmmdl_analysis"] = "No"
     session["analysis_selection"] = "analysis_all"
+    session["receptor_nucleic"] = "False"
     session["binding_mode"] = "40"
     session["min_transition"] = "1"
     session["rmsd_diff"] = "No"
@@ -1214,9 +1215,13 @@ def _fix_nucleic_topology(modeller, forcefield):
         modeller = app.Modeller(_new_top, modeller.positions)
 
     # Fix 3: strip and re-add H using forcefield templates
-    modeller.delete([_a for _a in modeller.topology.atoms()
-                     if _a.element is not None and _a.element.symbol == 'H'])
-    modeller.addHydrogens(forcefield, pH=7.0)
+    # Only done when nucleic acid residues are present — avoids disturbing PDBFixer's
+    # histidine protonation and other protein-specific H placement for pure-protein systems.
+    _has_nucleic = any(_r.name in _nuc for _r in modeller.topology.residues())
+    if _has_nucleic:
+        modeller.delete([_a for _a in modeller.topology.atoms()
+                         if _a.element is not None and _a.element.symbol == 'H'])
+        modeller.addHydrogens(forcefield, pH=7.0)
     return modeller
 
 def _restore_rna_backbone_bonds(topology):
@@ -1852,7 +1857,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
             if fileType == "pdb":
                 if session["sdfFile"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1862,12 +1867,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["sdfFile"] == "":
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1876,13 +1882,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
             elif fileType == "amber":
                 if not session["nmLig"] and not session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1891,12 +1898,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["nmLig"] and not session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -n %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -n %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1906,12 +1914,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["nmLig"] and session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1922,6 +1931,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
@@ -1932,7 +1942,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
             if fileType == "pdb":
                 if session["sdfFile"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1942,12 +1952,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["sdfFile"] == "":
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1956,13 +1967,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
             elif fileType == "amber":
                 if not session["nmLig"] and not session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1971,12 +1983,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["nmLig"] and not session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -1986,12 +1999,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["nmLig"] and session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2002,6 +2016,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
@@ -2012,7 +2027,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                 script.append("os.chdir('Final_Output/All_Atoms')")
                 if session["sdfFile"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2022,13 +2037,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                     script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -l %s -n UNK -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2038,12 +2054,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["sdfFile"] == "":
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2052,13 +2069,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                     script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2067,6 +2085,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
@@ -2074,7 +2093,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                 script.append("os.chdir('Final_Output/All_Atoms')")
                 if not session["nmLig"] and not session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2083,13 +2102,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                     script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2098,12 +2118,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["nmLig"] and not session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -n %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -n %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2113,13 +2134,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                     script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2129,12 +2151,13 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                 elif session["nmLig"] and session["spLig"]:
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t centered_top%s -d centered_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t centered_top%s -d centered_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2145,13 +2168,14 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )
                     script.append("subprocess.run(analysis_run_command, shell=True, check=True)")
                     script.append("os.chdir('../Prot_Lig')")
                     script.append(
-                        "analysis_run_command = 'openmmdl_analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s --watereps %s' "
+                        "analysis_run_command = 'openmmdl analysis -t prot_lig_top%s -d prot_lig_traj%s -n %s -s %s -b %s -m %s -r %s -p %s -w %s -nuc %s --watereps %s' "
                         % (
                             top_ext,
                             traj_ext,
@@ -2162,6 +2186,7 @@ with open(f'Equilibration_{prmtop_file[:-7]}.pdb', 'w') as outfile:
                             session["rmsd_diff"],
                             session["pml_generation"],
                             session["stable_water"],
+                            session["receptor_nucleic"],
                             session["wc_distance"],
                         )
                     )

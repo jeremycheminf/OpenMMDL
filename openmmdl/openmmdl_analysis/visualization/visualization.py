@@ -136,4 +136,7 @@ def run_visualization():
     notebook_path = os.path.join(package_dir, "visualization.ipynb")
     current_dir = os.getcwd()
     shutil.copyfile(notebook_path, f"{current_dir}/visualization.ipynb")
-    subprocess.run(["jupyter", "notebook", "visualization.ipynb"])
+    subprocess.run([
+        "jupyter", "notebook", "visualization.ipynb",
+        "--no-browser", "--ip=0.0.0.0", "--port=8888",
+    ])

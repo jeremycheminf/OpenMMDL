@@ -7,6 +7,7 @@ services:
     container_name: openmmdl_container
     ports:
       - "5000:5000"
+      - "8888:8888"
     # Connect your current folder to /app inside the container
     volumes:
       - .:/app
