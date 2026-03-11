@@ -24,6 +24,10 @@ ENV PATH="/opt/conda/envs/openmmdl_env/bin:$PATH"
 # Copy your local files
 COPY . /app
 
+# Pin nglview to 3.1.4 (matches nglview-js-widgets 3.1.5 bundled by JupyterLab 4)
+# and setuptools to 69.5.1 (required by nglview 3.1.4)
+RUN /opt/conda/envs/openmmdl_env/bin/pip install "setuptools==69.5.1" "nglview==3.1.4"
+
 # Install the local package
 # Using the absolute path to the env's pip ensures it lands in the right spot
 RUN /opt/conda/envs/openmmdl_env/bin/pip install .
